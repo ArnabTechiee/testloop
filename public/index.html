@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TestLoop — Claude writes the test. TestLoop runs it.</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div id="topbar"></div>
+
+  <main class="container">
+    <section class="hero">
+      <div>
+        <span class="badge loop">For coaching tutors &amp; teachers</span>
+        <h1 style="margin-top:14px">Claude writes the test.<br /><em>TestLoop runs it.</em></h1>
+        <p class="lead">
+          Ask your own Claude for a test. It lands in TestLoop, you tweak it, and share one link on WhatsApp.
+          Students take it on their phones, it grades itself, and Claude reads the results back to build the
+          next test on exactly what your class got wrong.
+        </p>
+        <div class="prompt-sample" style="margin-top:20px">
+          <span class="who">You, in Claude</span>
+          “Make a 10-question test on Class 10 trigonometry, medium difficulty, and publish it.”
+          <br /><br />
+          <span class="who">Later, in Claude</span>
+          “How did my class do on it? Make a follow-up test on the topics they got wrong.”
+        </div>
+      </div>
+
+      <div class="card" id="auth-card">
+        <h2>Log in</h2>
+        <p class="muted small">Use your TestLoop access key.</p>
+        <form id="login-form">
+          <div class="field">
+            <label for="key">Access key</label>
+            <input id="key" type="password" placeholder="tl_..." autocomplete="current-password" required />
+          </div>
+          <div class="field"><button class="btn primary" style="width:100%" type="submit">Log in</button></div>
+          <p id="login-error" class="small" style="color:var(--bad);margin-top:8px"></p>
+        </form>
+        <div class="divider">— or start free —</div>
+        <form id="signup-form">
+          <div class="field">
+            <label for="name">Your coaching / class name</label>
+            <input id="name" type="text" placeholder="e.g. Sharma Maths Classes" required />
+          </div>
+          <div class="field"><button class="btn" style="width:100%" type="submit">Create my workspace</button></div>
+        </form>
+        <div id="new-key" class="hidden" style="margin-top:16px">
+          <p class="small"><b>Save this access key.</b> It's your login and your Claude connector key.</p>
+          <div class="copybox"><input id="new-key-value" type="text" readonly /><button class="btn sm" id="copy-new-key">Copy</button></div>
+          <a class="btn primary" style="width:100%;margin-top:12px" href="/dashboard">Go to dashboard →</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="loop-steps">
+      <div class="card flat loop-step">
+        <div class="n">1</div>
+        <div class="who">Claude</div>
+        <h3>Writes the test</h3>
+        <p class="muted small">Questions, options, answers, explanations and topic tags, using the tutor's own Claude plan.</p>
+      </div>
+      <div class="card flat loop-step">
+        <div class="n">2</div>
+        <div class="who">Tutor · TestLoop</div>
+        <h3>Edits &amp; shares</h3>
+        <p class="muted small">Fix any question, set a timer, publish, and share one link with the class.</p>
+      </div>
+      <div class="card flat loop-step">
+        <div class="n">3</div>
+        <div class="who">Students · TestLoop</div>
+        <h3>Take it live</h3>
+        <p class="muted small">No app or login. Instant auto-grading, explanations, and a live class leaderboard.</p>
+      </div>
+      <div class="card flat loop-step">
+        <div class="n">4</div>
+        <div class="who">Claude</div>
+        <h3>Closes the loop</h3>
+        <p class="muted small">Reads per-topic results and writes a follow-up test on exactly what the class got wrong.</p>
+      </div>
+    </section>
+
+    <p class="footer">TestLoop has no AI inside. Your Claude does the thinking; TestLoop runs everything else.</p>
+  </main>
+
+  <script src="/static/common.js"></script>
+  <script>
+    renderTopbar(`<a href="/dashboard">Dashboard</a>`);
+    if (getKey()) document.getElementById("login-error").textContent = "";
+    if (new URLSearchParams(location.search).get("expired")) {
+      document.getElementById("login-error").textContent = "Please log in again.";
+    }
+
+    document.getElementById("login-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const key = document.getElementById("key").value.trim();
+      const res = await fetch("/api/me", { headers: { "x-api-key": key } });
+      if (!res.ok) {
+        document.getElementById("login-error").textContent = "That access key doesn't match any workspace.";
+        return;
+      }
+      setKey(key);
+      location.href = "/dashboard";
+    });
+
+    document.getElementById("signup-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = document.getElementById("name").value.trim();
+      const ws = await api("/api/workspaces", { method: "POST", body: JSON.stringify({ name }) });
+      setKey(ws.api_key);
+      document.getElementById("new-key-value").value = ws.api_key;
+      document.getElementById("new-key").classList.remove("hidden");
+      document.getElementById("signup-form").classList.add("hidden");
+    });
+    document.getElementById("copy-new-key").addEventListener("click", () =>
+      copyText(document.getElementById("new-key-value").value, "Access key copied")
+    );
+  </script>
+</body>
+</html>

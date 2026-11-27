@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Test — TestLoop</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div id="topbar"></div>
+
+  <main class="container" style="padding-bottom:0">
+    <a href="/dashboard" class="small">← All tests</a>
+    <div class="spread" style="margin-top:10px">
+      <div>
+        <div class="row">
+          <span id="status-badge" class="badge"></span>
+          <span id="followup-badge" class="badge loop hidden"></span>
+        </div>
+        <h1 id="page-title" style="margin-top:8px">Loading…</h1>
+      </div>
+      <div class="row">
+        <button class="btn" id="copy-link">Copy student link</button>
+        <a class="btn" id="open-student" target="_blank">Open student view ↗</a>
+        <button class="btn primary" id="status-btn"></button>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" data-tab="edit">Edit</button>
+      <button class="tab" data-tab="results">Results <span id="attempt-count" class="muted"></span></button>
+    </div>
+
+    <!-- EDIT TAB -->
+    <section id="tab-edit" class="stack" style="padding-bottom:20px">
+      <div class="card">
+        <div class="fields">
+          <div><label>Title</label><input type="text" data-f="title" /></div>
+          <div><label>Subject</label><input type="text" data-f="subject" /></div>
+          <div><label>Time limit (minutes)</label><input type="number" min="1" max="300" data-f="time_limit_minutes" placeholder="None" /></div>
+        </div>
+        <div class="field"><label>Instructions for students</label><textarea data-f="instructions" rows="2"></textarea></div>
+      </div>
+      <div id="questions" class="stack"></div>
+      <div class="row">
+        <button class="btn" id="add-q">+ Add question</button>
+        <button class="btn danger ghost" id="delete-test" style="margin-left:auto">Delete test</button>
+      </div>
+    </section>
+
+    <!-- RESULTS TAB -->
+    <section id="tab-results" class="stack hidden" style="padding-bottom:40px">
+      <div class="spread"><span class="live-dot">Live results</span><span class="muted small" id="updated-at"></span></div>
+      <div id="results"></div>
+    </section>
+  </main>
+
+  <div class="savebar" id="savebar">
+    <span class="muted small" id="save-state">All changes saved</span>
+    <button class="btn primary" id="save-btn" disabled>Save changes</button>
+  </div>
+
+  <script src="/static/common.js"></script>
+  <script>
+    if (!getKey()) location.href = "/";
+    renderTopbar(`<button class="btn sm ghost" onclick="logout()">Log out</button>`);
+
+    const testId = location.pathname.split("/").pop();
+    let test = null;
+    let dirty = false;
+    let lastAttemptCount = null;
+    const LETTERS = "ABCDEF";
+
+    // ---------- loading ----------
+    async function loadTest() {
+      test = await api(`/api/tests/${testId}`);
+      renderHeader();
+      renderEditor();
+    }
+
+    function renderHeader() {
+      document.title = `${test.title} — TestLoop`;
+      document.getElementById("page-title").textContent = test.title;
+      const badge = document.getElementById("status-badge");
+      badge.textContent = test.status;
+      badge.className = `badge ${test.status}`;
+      const fu = document.getElementById("followup-badge");
+      if (test.parent_test_id) {
+        fu.innerHTML = `↻ Follow-up of <a href="/tests/${test.parent_test_id}">earlier test</a>`;
+        fu.classList.remove("hidden");
+      }
+      const btn = document.getElementById("status-btn");
+      btn.textContent = test.status === "published" ? "Close test" : "Publish";
+      document.getElementById("open-student").href = `/t/${test.id}`;
+    }
+
+    // ---------- editor ----------
+    function renderEditor() {
+      document.querySelectorAll("[data-f]").forEach((el) => {
+        el.value = test[el.dataset.f] ?? "";
+      });
+      document.getElementById("questions").innerHTML = test.questions.map(questionHtml).join("");
+    }
+
+    function questionHtml(q, i) {
+      const opts = q.options
+        .map(
+          (o, j) => `
+          <div class="opt-row ${q.correct === j ? "correct" : ""}">
+            <input type="radio" name="correct-${i}" ${q.correct === j ? "checked" : ""} data-q="${i}" data-correct="${j}" title="Mark as correct answer" />
+            <input type="text" value="${esc(o)}" data-q="${i}" data-opt="${j}" placeholder="Option ${LETTERS[j]}" />
+            <button class="btn sm ghost" data-act="del-opt" data-q="${i}" data-opt="${j}" ${q.options.length <= 2 ? "disabled" : ""} title="Remove option">✕</button>
+          </div>`
+        )
+        .join("");
+      return `
+        <div class="card q-editor">
+          <div class="q-head">
+            <span class="q-num">Question ${i + 1}</span>
+            <div class="row">
+              <button class="btn sm ghost" data-act="up" data-q="${i}" ${i === 0 ? "disabled" : ""}>↑</button>
+              <button class="btn sm ghost" data-act="down" data-q="${i}" ${i === test.questions.length - 1 ? "disabled" : ""}>↓</button>
+              <button class="btn sm ghost danger" data-act="del-q" data-q="${i}" ${test.questions.length <= 1 ? "disabled" : ""}>Delete</button>
+            </div>
+          </div>
+          <textarea data-q="${i}" data-k="text" rows="2">${esc(q.text)}</textarea>
+          ${opts}
+          <div class="row" style="margin-top:10px">
+            <button class="btn sm" data-act="add-opt" data-q="${i}" ${q.options.length >= 6 ? "disabled" : ""}>+ Option</button>
+            <span class="muted small">Pick the circle next to the correct answer.</span>
+          </div>
+          <div class="fields" style="grid-template-columns:1fr 2fr;margin-top:14px">
+            <div><label>Topic</label><input type="text" data-q="${i}" data-k="topic" value="${esc(q.topic)}" placeholder="e.g. Identities" /></div>
+            <div><label>Explanation (shown after submit)</label><input type="text" data-q="${i}" data-k="explanation" value="${esc(q.explanation)}" /></div>
+          </div>
+        </div>`;
+    }
+
+    function markDirty() {
+      dirty = true;
+      document.getElementById("save-btn").disabled = false;
+      document.getElementById("save-state").textContent = "Unsaved changes";
+    }
+
+    document.getElementById("tab-edit").addEventListener("input", (e) => {
+      const el = e.target;
+      if (el.dataset.f) {
+        test[el.dataset.f] = el.type === "number" ? (el.value ? Number(el.value) : null) : el.value;
+      } else if (el.dataset.k) {
+        test.questions[el.dataset.q][el.dataset.k] = el.value;
+      } else if (el.dataset.opt !== undefined && el.type === "text") {
+        test.questions[el.dataset.q].options[el.dataset.opt] = el.value;
+      } else if (el.dataset.correct !== undefined) {
+        test.questions[el.dataset.q].correct = Number(el.dataset.correct);
+        renderEditor();
+      }
+      markDirty();
+    });
+
+    document.getElementById("tab-edit").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-act]");
+      if (!b) return;
+      const i = Number(b.dataset.q);
+      const qs = test.questions;
+      const q = qs[i];
+      switch (b.dataset.act) {
+        case "add-opt": q.options.push(""); break;
+        case "del-opt": {
+          const j = Number(b.dataset.opt);
+          q.options.splice(j, 1);
+          if (q.correct === j) q.correct = 0;
+          else if (q.correct > j) q.correct--;
+          break;
+        }
+        case "up": [qs[i - 1], qs[i]] = [qs[i], qs[i - 1]]; break;
+        case "down": [qs[i + 1], qs[i]] = [qs[i], qs[i + 1]]; break;
+        case "del-q": if (confirmInline(b)) qs.splice(i, 1); else return; break;
+      }
+      renderEditor();
+      markDirty();
+    });
+
+    // Two-click delete, avoids browser confirm() dialogs.
+    function confirmInline(btn) {
+      if (btn.dataset.armed) return true;
+      btn.dataset.armed = "1";
+      btn.textContent = "Click again to delete";
+      setTimeout(() => { delete btn.dataset.armed; btn.textContent = "Delete"; }, 2500);
+      return false;
+    }
+
+    document.getElementById("add-q").addEventListener("click", () => {
+      test.questions.push({ text: "", options: ["", ""], correct: 0, topic: "", explanation: "" });
+      renderEditor();
+      markDirty();
+      window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+    });
+
+    async function save() {
+      const btn = document.getElementById("save-btn");
+      btn.disabled = true;
+      try {
+        test = await api(`/api/tests/${testId}`, {
+          method: "PUT",
+          body: JSON.stringify({
+            title: test.title,
+            subject: test.subject,
+            instructions: test.instructions,
+            time_limit_minutes: test.time_limit_minutes,
+            questions: test.questions,
+          }),
+        });
+        dirty = false;
+        document.getElementById("save-state").textContent = "All changes saved";
+        renderHeader();
+        toast("Saved");
+      } catch (err) {
+        btn.disabled = false;
+        document.getElementById("save-state").textContent = err.message;
+        toast(err.message);
+      }
+    }
+    document.getElementById("save-btn").addEventListener("click", save);
+    document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); if (dirty) save(); }
+    });
+
+    document.getElementById("status-btn").addEventListener("click", async () => {
+      if (dirty) await save();
+      const status = test.status === "published" ? "closed" : "published";
+      test = await api(`/api/tests/${testId}`, { method: "PUT", body: JSON.stringify({ status }) });
+      renderHeader();
+      toast(status === "published" ? "Published. Students can take it now." : "Closed to new attempts");
+    });
+
+    document.getElementById("copy-link").addEventListener("click", () =>
+      copyText(`${location.origin}/t/${testId}`, "Student link copied")
+    );
+
+    document.getElementById("delete-test").addEventListener("click", async (e) => {
+      const b = e.currentTarget;
+      if (!b.dataset.armed) {
+        b.dataset.armed = "1";
+        b.textContent = "Click again to delete this test";
+        setTimeout(() => { delete b.dataset.armed; b.textContent = "Delete test"; }, 3000);
+        return;
+      }
+      await api(`/api/tests/${testId}`, { method: "DELETE" });
+      location.href = "/dashboard";
+    });
+
+    // ---------- results ----------
+    async function loadResults() {
+      const r = await api(`/api/tests/${testId}/results`);
+      document.getElementById("attempt-count").textContent = `(${r.summary.attempts})`;
+      document.getElementById("updated-at").textContent = `Updated ${new Date().toLocaleTimeString()}`;
+      const isNew = lastAttemptCount !== null && r.summary.attempts > lastAttemptCount;
+      if (isNew) toast("New submission");
+      const prevCount = lastAttemptCount;
+      lastAttemptCount = r.summary.attempts;
+      if (!document.getElementById("tab-results").classList.contains("hidden") || prevCount === null) {
+        renderResults(r, isNew);
+      }
+    }
+
+    function renderResults(r, isNew) {
+      const s = r.summary;
+      const el = document.getElementById("results");
+      if (!s.attempts) {
+        el.innerHTML = `<div class="card empty">
+          <h2>No submissions yet</h2>
+          <p class="muted">${test && test.status !== "published" ? "Publish the test, then share" : "Share"} the student link. Results appear here live.</p>
+          <div class="copybox" style="max-width:460px;margin:12px auto 0"><input type="text" readonly value="${location.origin}/t/${testId}" />
+          <button class="btn sm" onclick="copyText('${location.origin}/t/${testId}','Student link copied')">Copy</button></div></div>`;
+        return;
+      }
+      const pct = (v) => (v === null ? "—" : `${v}%`);
+      const topics = r.topics
+        .map((t) => `
+          <div class="topic-row">
+            <div class="small"><b>${esc(t.topic)}</b> <span class="muted">· ${t.questions}q</span></div>
+            <div class="bar ${barClass(t.percent_correct)}"><span style="width:${t.percent_correct ?? 0}%"></span></div>
+            <div class="pct">${pct(t.percent_correct)}</div>
+          </div>`)
+        .join("");
+
+      const maxCount = Math.max(1, s.attempts);
+      const questions = r.questions
+        .map((q) => `
+          <div class="qres">
+            <div class="spread">
+              <div><b>Q${q.number}.</b> ${esc(q.text)} ${q.topic ? `<span class="muted small">· ${esc(q.topic)}</span>` : ""}</div>
+              <span class="badge ${q.percent_correct < 50 ? "draft" : "published"}">${pct(q.percent_correct)} correct</span>
+            </div>
+            ${q.options
+              .map((o, j) => `
+              <div class="opt-dist ${o === q.correct_option ? "is-correct" : ""}">
+                <div class="label">${LETTERS[j]}. ${esc(o)} ${o === q.correct_option ? "✓" : ""}</div>
+                <div class="bar"><span style="width:${(q.option_counts[j] / maxCount) * 100}%"></span></div>
+                <div class="small muted">${q.option_counts[j]}</div>
+              </div>`)
+              .join("")}
+          </div>`)
+        .join("");
+
+      const rows = r.leaderboard
+        .map((a, i) => `
+          <tr>
+            <td>${i + 1}</td>
+            <td><b>${esc(a.student_name)}</b></td>
+            <td>${a.score}/${a.total}</td>
+            <td>${a.percent}%</td>
+            <td>${fmtDuration(a.duration_seconds)}</td>
+            <td class="muted">${timeAgo(a.submitted_at)}</td>
+          </tr>`)
+        .join("");
+
+      el.innerHTML = `
+        <div class="stat-tiles">
+          <div class="tile"><div class="k">Submissions</div><div class="v">${s.attempts}</div></div>
+          <div class="tile"><div class="k">Class average</div><div class="v">${pct(s.average_percent)}</div></div>
+          <div class="tile"><div class="k">Highest</div><div class="v">${pct(s.highest_percent)}</div></div>
+          <div class="tile"><div class="k">Lowest</div><div class="v">${pct(s.lowest_percent)}</div></div>
+        </div>
+        ${r.weakest_topics.length
+          ? `<div class="card flat" style="margin-top:16px;background:var(--warn-soft);border-color:#f3d9b5">
+               <b>Weak topics:</b> ${r.weakest_topics.map(esc).join(", ")}
+               <div class="small muted" style="margin-top:4px">Ask Claude: “Make a follow-up test on the weak topics from <i>${esc(r.test.title)}</i>.”</div>
+             </div>`
+          : ""}
+        <div class="card" style="margin-top:16px"><h2>Accuracy by topic</h2>${topics}</div>
+        <div class="card" style="margin-top:16px"><h2>Leaderboard</h2>
+          <table><thead><tr><th>#</th><th>Student</th><th>Score</th><th>%</th><th>Time</th><th>Submitted</th></tr></thead><tbody>${rows}</tbody></table>
+        </div>
+        <div class="card" style="margin-top:16px"><h2>Question breakdown</h2>${questions}</div>`;
+    }
+
+    // ---------- tabs ----------
+    function showTab(name) {
+      document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
+      document.getElementById("tab-edit").classList.toggle("hidden", name !== "edit");
+      document.getElementById("tab-results").classList.toggle("hidden", name !== "results");
+      document.getElementById("savebar").classList.toggle("hidden", name !== "edit");
+      if (name === "results") {
+        history.replaceState(null, "", "#results");
+        lastAttemptCount = null;
+        loadResults();
+      } else {
+        history.replaceState(null, "", location.pathname);
+      }
+    }
+    document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => showTab(t.dataset.tab)));
+
+    // ---------- boot ----------
+    loadTest()
+      .then(() => {
+        showTab(location.hash === "#results" ? "results" : "edit");
+        loadResults();
+      })
+      .catch((err) => {
+        document.getElementById("page-title").textContent = err.message;
+      });
+
+    setInterval(loadResults, 4000);
+    // If Claude edits this test while it's open, pick up the change (unless the tutor has unsaved edits).
+    setInterval(async () => {
+      if (dirty || !test) return;
+      const fresh = await api(`/api/tests/${testId}`);
+      if (fresh.updated_at !== test.updated_at) {
+        test = fresh;
+        renderHeader();
+        renderEditor();
+        toast("Updated");
+      }
+    }, 5000);
+  </script>
+</body>
+</html>

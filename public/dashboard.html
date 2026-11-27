@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dashboard — TestLoop</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div id="topbar"></div>
+
+  <main class="container stack">
+    <div class="spread">
+      <div>
+        <h1 id="ws-name">Your tests</h1>
+        <span class="live-dot">Live · updates automatically</span>
+      </div>
+      <div class="row">
+        <button class="btn" id="toggle-connect">Connect Claude</button>
+        <button class="btn primary" id="new-test">+ Blank test</button>
+      </div>
+    </div>
+
+    <div class="card hidden" id="connect-card">
+      <h2>Connect TestLoop to your Claude</h2>
+      <p class="muted small">This is your personal connector URL. Keep it private: anyone with it can create tests in your workspace.</p>
+      <div class="copybox"><input id="mcp-url" type="text" readonly /><button class="btn sm" id="copy-mcp">Copy</button></div>
+      <ol class="small" style="margin:14px 0 0;padding-left:20px">
+        <li>In Claude, open <b>Settings → Connectors</b> and choose <b>Add custom connector</b>.</li>
+        <li>Name it <b>TestLoop</b>, paste the URL above and click <b>Add</b>. No sign-in is needed.</li>
+        <li>In a new chat, turn on TestLoop from the <b>+ → Connectors</b> menu.</li>
+        <li>Try: <i>“Make a 10-question test on photosynthesis for Class 9 and publish it on TestLoop.”</i></li>
+      </ol>
+    </div>
+
+    <div id="tests" class="grid"></div>
+
+    <div id="empty" class="card empty hidden">
+      <h2>No tests yet</h2>
+      <p class="muted">Ask Claude to make one. It will appear here within seconds.</p>
+      <div class="prompt-sample" style="max-width:520px;margin:16px auto 0;text-align:left">
+        <span class="who">Try in Claude</span>
+        “Make a 10-question test on Class 10 trigonometry, medium difficulty, and publish it on TestLoop.”
+      </div>
+    </div>
+  </main>
+
+  <script src="/static/common.js"></script>
+  <script>
+    if (!getKey()) location.href = "/";
+    renderTopbar(`<span id="who"></span><button class="btn sm ghost" onclick="logout()">Log out</button>`);
+
+    let known = null; // ids seen on the previous poll, to highlight new tests
+
+    async function loadMe() {
+      const me = await api("/api/me");
+      document.getElementById("ws-name").textContent = me.name;
+      document.getElementById("who").textContent = me.name;
+      document.getElementById("mcp-url").value = me.mcp_url;
+    }
+
+    function card(t, isNew) {
+      const avg = t.avg_percent === null ? "—" : `${t.avg_percent}%`;
+      return `
+        <div class="card test-card ${isNew ? "fresh" : ""}">
+          <div class="spread">
+            <span class="badge ${t.status}">${t.status}</span>
+            ${t.parent_test_id ? `<span class="badge loop">↻ Follow-up</span>` : ""}
+          </div>
+          <h3><a href="/tests/${t.id}">${esc(t.title)}</a></h3>
+          <div class="muted small">${esc(t.subject || "")}${t.subject ? " · " : ""}created ${timeAgo(t.created_at)}</div>
+          <div class="stats">
+            <div><b>${t.questions.length}</b>questions</div>
+            <div><b>${t.attempt_count}</b>attempts</div>
+            <div><b>${avg}</b>avg score</div>
+          </div>
+          <div class="row">
+            <a class="btn sm" href="/tests/${t.id}">Edit</a>
+            <a class="btn sm" href="/tests/${t.id}#results">Results</a>
+            <button class="btn sm ghost" onclick="copyText(location.origin + '/t/${t.id}', 'Student link copied')">Copy student link</button>
+          </div>
+        </div>`;
+    }
+
+    async function loadTests() {
+      const tests = await api("/api/tests");
+      const ids = new Set(tests.map((t) => t.id));
+      document.getElementById("tests").innerHTML = tests.map((t) => card(t, known && !known.has(t.id))).join("");
+      document.getElementById("empty").classList.toggle("hidden", tests.length > 0);
+      if (known && tests.some((t) => !known.has(t.id))) toast("New test from Claude");
+      known = ids;
+    }
+
+    document.getElementById("toggle-connect").addEventListener("click", () =>
+      document.getElementById("connect-card").classList.toggle("hidden")
+    );
+    document.getElementById("copy-mcp").addEventListener("click", () =>
+      copyText(document.getElementById("mcp-url").value, "Connector URL copied")
+    );
+    document.getElementById("new-test").addEventListener("click", async () => {
+      const t = await api("/api/tests", {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Untitled test",
+          questions: [{ text: "New question", options: ["Option A", "Option B"], correct: 0 }],
+        }),
+      });
+      location.href = `/tests/${t.id}`;
+    });
+
+    loadMe();
+    loadTests();
+    setInterval(loadTests, 4000);
+  </script>
+</body>
+</html>

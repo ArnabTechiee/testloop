@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Take test — TestLoop</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <main class="container narrow">
+    <!-- START -->
+    <section id="start" class="card hidden" style="margin-top:20px">
+      <div class="muted small" id="tutor"></div>
+      <h1 id="title" style="margin-top:6px"></h1>
+      <div class="row muted small" id="meta" style="margin-bottom:12px"></div>
+      <p id="instructions"></p>
+      <form id="start-form">
+        <div class="field">
+          <label for="student-name">Your name</label>
+          <input id="student-name" type="text" placeholder="e.g. Priya Sharma" maxlength="60" required />
+        </div>
+        <div class="field"><button class="btn primary big" type="submit" style="width:100%">Start test</button></div>
+      </form>
+    </section>
+
+    <!-- QUESTIONS -->
+    <section id="quiz" class="hidden">
+      <div class="progress-wrap">
+        <div class="spread small">
+          <b id="quiz-title"></b>
+          <span><span id="answered">0</span>/<span id="total"></span> answered <span id="timer" class="timer hidden" style="margin-left:12px"></span></span>
+        </div>
+        <div class="bar" style="margin-top:8px"><span id="progress" style="width:0%"></span></div>
+      </div>
+      <div id="questions" class="stack"></div>
+      <div style="margin:24px 0 40px">
+        <button class="btn primary big" id="submit" style="width:100%">Submit answers</button>
+        <p class="small muted" id="submit-hint" style="text-align:center;margin-top:8px"></p>
+      </div>
+    </section>
+
+    <!-- RESULT -->
+    <section id="result" class="hidden" style="margin-top:20px">
+      <div class="card" style="text-align:center">
+        <div class="muted small" id="result-name"></div>
+        <div class="score-ring" id="score"></div>
+        <div id="score-pct" class="muted"></div>
+      </div>
+      <h2 style="margin:24px 0 12px">Review your answers</h2>
+      <div id="review" class="stack"></div>
+    </section>
+
+    <!-- MESSAGE -->
+    <section id="message" class="card empty hidden" style="margin-top:20px"></section>
+
+    <p class="footer">Made with <a href="/">TestLoop</a>. Tutors: create tests like this with Claude.</p>
+  </main>
+
+  <script src="/static/common.js"></script>
+  <script>
+    const testId = location.pathname.split("/").pop();
+    const LETTERS = "ABCDEF";
+    let test = null;
+    let answers = {};
+    let startedAt = null;
+    let timerHandle = null;
+    let submitting = false;
+
+    const show = (id) =>
+      ["start", "quiz", "result", "message"].forEach((s) => document.getElementById(s).classList.toggle("hidden", s !== id));
+
+    function message(title, body) {
+      document.getElementById("message").innerHTML = `<h2>${esc(title)}</h2><p class="muted">${esc(body)}</p>`;
+      show("message");
+    }
+
+    async function boot() {
+      try {
+        test = await api(`/api/public/tests/${testId}`);
+      } catch {
+        return message("Test not found", "Check the link with your tutor.");
+      }
+      if (test.status !== "published") {
+        return message(test.title, test.status === "closed" ? "This test is closed." : "This test hasn't been opened yet. Ask your tutor.");
+      }
+      document.title = `${test.title} — TestLoop`;
+      document.getElementById("tutor").textContent = test.tutor;
+      document.getElementById("title").textContent = test.title;
+      const meta = [`${test.questions.length} questions`];
+      if (test.subject) meta.unshift(test.subject);
+      if (test.time_limit_minutes) meta.push(`${test.time_limit_minutes} min time limit`);
+      document.getElementById("meta").innerHTML = meta.map((m) => `<span>${esc(m)}</span>`).join("<span>·</span>");
+      document.getElementById("instructions").textContent = test.instructions || "";
+      try { document.getElementById("student-name").value = localStorage.getItem("tl_student") || ""; } catch {}
+      show("start");
+    }
+
+    document.getElementById("start-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      try { localStorage.setItem("tl_student", document.getElementById("student-name").value.trim()); } catch {}
+      startQuiz();
+    });
+
+    function startQuiz() {
+      startedAt = Date.now();
+      document.getElementById("quiz-title").textContent = test.title;
+      document.getElementById("total").textContent = test.questions.length;
+      document.getElementById("questions").innerHTML = test.questions
+        .map(
+          (q, i) => `
+          <div class="card take-q">
+            <div class="muted small">Question ${i + 1}</div>
+            <div class="qtext">${esc(q.text)}</div>
+            ${q.options
+              .map((o, j) => `<button class="choice" data-q="${q.id}" data-o="${j}"><span class="letter">${LETTERS[j]}</span><span>${esc(o)}</span></button>`)
+              .join("")}
+          </div>`
+        )
+        .join("");
+      show("quiz");
+      window.scrollTo(0, 0);
+      if (test.time_limit_minutes) startTimer(test.time_limit_minutes * 60);
+    }
+
+    document.getElementById("questions").addEventListener("click", (e) => {
+      const b = e.target.closest(".choice");
+      if (!b) return;
+      answers[b.dataset.q] = Number(b.dataset.o);
+      document.querySelectorAll(`.choice[data-q="${b.dataset.q}"]`).forEach((c) => c.classList.toggle("selected", c === b));
+      const n = Object.keys(answers).length;
+      document.getElementById("answered").textContent = n;
+      document.getElementById("progress").style.width = `${(n / test.questions.length) * 100}%`;
+      document.getElementById("submit-hint").textContent = "";
+    });
+
+    function startTimer(seconds) {
+      const el = document.getElementById("timer");
+      el.classList.remove("hidden");
+      const end = Date.now() + seconds * 1000;
+      const tick = () => {
+        const left = Math.max(0, Math.round((end - Date.now()) / 1000));
+        el.textContent = `⏱ ${fmtDuration(left)}`;
+        el.classList.toggle("low", left <= 60);
+        if (left === 0) {
+          clearInterval(timerHandle);
+          submit(true);
+        }
+      };
+      tick();
+      timerHandle = setInterval(tick, 1000);
+    }
+
+    let confirmArmed = false;
+    document.getElementById("submit").addEventListener("click", () => {
+      const missing = test.questions.length - Object.keys(answers).length;
+      if (missing > 0 && !confirmArmed) {
+        confirmArmed = true;
+        document.getElementById("submit-hint").textContent = `${missing} unanswered. Tap submit again to finish anyway.`;
+        return;
+      }
+      submit(false);
+    });
+
+    async function submit(auto) {
+      if (submitting) return;
+      submitting = true;
+      clearInterval(timerHandle);
+      const btn = document.getElementById("submit");
+      btn.disabled = true;
+      btn.textContent = "Submitting…";
+      try {
+        const res = await api(`/api/public/tests/${testId}/attempts`, {
+          method: "POST",
+          body: JSON.stringify({
+            student_name: document.getElementById("student-name").value,
+            answers,
+            duration_seconds: Math.round((Date.now() - startedAt) / 1000),
+          }),
+        });
+        renderResult(res, auto);
+      } catch (err) {
+        submitting = false;
+        btn.disabled = false;
+        btn.textContent = "Submit answers";
+        document.getElementById("submit-hint").textContent = err.message;
+      }
+    }
+
+    function renderResult(res, auto) {
+      const pct = Math.round((res.score / res.total) * 100);
+      document.getElementById("result-name").textContent =
+        (auto ? "Time's up! " : "") + document.getElementById("student-name").value;
+      document.getElementById("score").textContent = `${res.score}/${res.total}`;
+      document.getElementById("score-pct").textContent = `${pct}%`;
+      document.getElementById("review").innerHTML = res.review
+        .map(
+          (q, i) => `
+          <div class="card take-q">
+            <div class="spread"><span class="muted small">Question ${i + 1}</span>
+              <span class="badge ${q.is_correct ? "published" : "draft"}">${q.is_correct ? "Correct" : q.chosen === null ? "Skipped" : "Wrong"}</span></div>
+            <div class="qtext">${esc(q.text)}</div>
+            ${q.options
+              .map((o, j) => {
+                const cls = j === q.correct ? "right" : j === q.chosen ? "wrong" : "";
+                return `<button class="choice ${cls}" disabled><span class="letter">${LETTERS[j]}</span><span>${esc(o)}</span></button>`;
+              })
+              .join("")}
+            ${q.explanation ? `<div class="explain"><b>Why:</b> ${esc(q.explanation)}</div>` : ""}
+          </div>`
+        )
+        .join("");
+      show("result");
+      window.scrollTo(0, 0);
+    }
+
+    boot();
+  </script>
+</body>
+</html>
