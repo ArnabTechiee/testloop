@@ -44,7 +44,13 @@ app.post("/mcp/:key", async (req, res) => {
 });
 const mcpMethodNotAllowed = (req, res) =>
   res.status(405).json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null });
-app.get("/mcp/:key", mcpMethodNotAllowed);
+app.get("/mcp/:key", (req, res) => {
+  // A person opening the link in a browser gets a friendly page; MCP clients still get 405.
+  if ((req.get("accept") || "").includes("text/html")) {
+    return res.sendFile(path.join(__dirname, "public", "mcp-info.html"));
+  }
+  mcpMethodNotAllowed(req, res);
+});
 app.delete("/mcp/:key", mcpMethodNotAllowed);
 
 // ---------- tutor API (needs x-api-key header) ----------
